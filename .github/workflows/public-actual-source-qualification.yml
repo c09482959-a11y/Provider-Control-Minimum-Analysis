@@ -1,0 +1,160 @@
+# Source-publication authorization is an independent gate.
+# This workflow does not publish source and must not be dispatched until
+# an authorized, reviewed exact public analysis subset is committed.
+name: Provider Control actual-source public qualification (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_manifest_sha256:
+        description: Exact SHA256 of authorized committed public source manifest
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: provider-control-actual-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'c09482959-a11y/Provider-Control-Minimum-Analysis' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact public commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate actual public source and manifest
+        shell: pwsh
+        env:
+          EXPECTED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha256 }}
+          OWNER_APPROVED_MANIFEST_SHA: ${{ vars.PROVIDER_CONTROL_PUBLIC_APPROVED_MANIFEST_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected commit identity' }
+          if ($env:EXPECTED_MANIFEST_SHA -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid manifest pin' }
+          if ($env:OWNER_APPROVED_MANIFEST_SHA -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Independent owner approval variable missing or invalid'
+          }
+          if ($env:OWNER_APPROVED_MANIFEST_SHA -cne $env:EXPECTED_MANIFEST_SHA) {
+            throw 'Manifest not separately approved by repository owner'
+          }
+          $manifestPath = '.github/actual-public-source-manifest.json'
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw 'No independently approved public source population committed'
+          }
+          $actualManifestSha = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualManifestSha -cne $env:EXPECTED_MANIFEST_SHA) { throw 'Manifest identity mismatch' }
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          $members = @{}
+          foreach ($entry in $manifest.members.PSObject.Properties) {
+            if ($members.ContainsKey($entry.Name)) { throw 'Duplicate source member identity' }
+            $members[$entry.Name] = $entry.Value
+          }
+          if ($manifest.schema -cne 'ProviderControl.PublicAnalysisExactSource.v1') { throw 'Invalid manifest schema' }
+          if ($manifest.scope -cne 'PUBLIC_ANALYSIS_ONLY') { throw 'Invalid public scope' }
+          if ($manifest.source_publication_authorized -cne $true) { throw 'Missing independent publication authorization' }
+          if ($null -eq $manifest.members -or $members.Count -lt 1) { throw 'No source members' }
+          if (-not (Test-Path -LiteralPath 'Source' -PathType Container)) { throw 'Missing actual source' }
+          if (-not (Test-Path -LiteralPath 'Tests' -PathType Container)) { throw 'Missing actual tests' }
+          if (-not (Test-Path -LiteralPath 'pyrightconfig.json' -PathType Leaf)) { throw 'Missing strict typing config' }
+          $tracked = @(git ls-files -- Source Tests pyrightconfig.json)
+          if ($LASTEXITCODE -ne 0) { throw 'Git membership readback failed' }
+          if ($tracked.Count -ne $members.Count) { throw 'Incomplete source membership' }
+          $trackedPython = @(git ls-files -- '*.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Complete Python membership unavailable' }
+          foreach ($sourcePython in $trackedPython) {
+            if (-not $members.ContainsKey($sourcePython)) {
+              throw 'Unapproved executable Python outside declared member population'
+            }
+          }
+          foreach ($member in $tracked) {
+            if ($member -match '(^|/)\.\.(/|$)' -or $member -match '(^|/)\.(env|git)(/|$)') {
+              throw 'Unsafe public path'
+            }
+            if (-not $members.ContainsKey($member)) { throw 'Unapproved source member' }
+            if (-not (Test-Path -LiteralPath $member -PathType Leaf)) { throw 'Missing tracked member' }
+            $expected = $members[$member]
+            if ($expected -isnot [string] -or $expected -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid source member hash' }
+            if ((Get-FileHash -LiteralPath $member -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) {
+              throw 'Source member hash mismatch'
+            }
+          }
+          Write-Output ('Verified actual public-only source members: ' + $tracked.Count)
+  sensors:
+    needs: preflight
+    name: Public hosted Windows / ${{ matrix.sensor }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        sensor: [ruff, mypy, pyright, pylint, vulture, bandit, pytest]
+    steps:
+      - name: Checkout exact approved public commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.14
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.1'
+      - name: Install independently approved per-sensor locked dependencies
+        shell: pwsh
+        env:
+          SENSOR: ${{ matrix.sensor }}
+        run: |
+          $lock = '.github/locks/' + $env:SENSOR + '.txt'
+          if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) {
+            throw 'Required approved tool dependency lock absent'
+          }
+          python -m pip install --disable-pip-version-check --require-hashes -r $lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Execute actual-source sensor
+        shell: pwsh
+        env:
+          SENSOR: ${{ matrix.sensor }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Changed source commit' }
+          if (-not (Test-Path Source) -or -not (Test-Path Tests)) { throw 'Actual-source population missing' }
+          switch ($env:SENSOR) {
+            'ruff' { python -m ruff check --select ALL --ignore-noqa --no-cache --no-respect-gitignore Source Tests }
+            'mypy' { python -m mypy --strict --no-incremental Source Tests }
+            'pyright' { python -m pyright Source Tests }
+            'pylint' { python -m pylint Source Tests }
+            'vulture' { python -m vulture Source Tests --min-confidence 60 }
+            'bandit' { python -m bandit -r Source Tests -f json }
+            'pytest' { python -m pytest -q -p no:cacheprovider Tests }
+            default { throw 'Unexpected sensor' }
+          }
+          exit $LASTEXITCODE
+  codeql:
+    needs: preflight
+    name: Public hosted Windows / actual source CodeQL
+    runs-on: windows-2025
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - name: Checkout exact approved public commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify actual-source checkout
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Changed source identity' }
+          if (-not (Test-Path -LiteralPath Source) -or -not (Test-Path -LiteralPath Tests)) {
+            throw 'Synthetic-only CodeQL checkout forbidden'
+          }
+      - name: Initialize full Python CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: python
+          queries: security-and-quality
+      - name: Analyze actual-source Python
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          category: /language:python-provider-control-actual-source
