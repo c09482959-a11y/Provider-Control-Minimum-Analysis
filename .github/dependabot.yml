@@ -1,0 +1,8 @@
+# Updates produce reviewable PRs; no auto-merge or trust promotion.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
