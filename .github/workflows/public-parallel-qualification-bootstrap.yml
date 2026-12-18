@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'Canary/**'
+      - 'canary/**'
       - '.github/workflows/public-parallel-qualification-bootstrap.yml'
 
 permissions:
@@ -75,12 +75,12 @@ jobs:
             'ruff' { python -m ruff check --isolated --select ALL --ignore-noqa --no-cache --no-respect-gitignore Canary }
             'mypy' { python -m mypy --strict Canary }
             'pyright' { python -m pyright Canary }
-            'pylint' { python -m pylint Canary/public_python_canary.py }
+            'pylint' { python -m pylint canary/public_python_canary.py }
             'vulture' { python -m vulture Canary --min-confidence 60 }
             'behavior' {
               python -m compileall -q Canary
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              python -c "from Canary.public_python_canary import weighted_length; cases = [('', 0), ('a', 1), ('abc', 6), ('xyz123', 21)]; failures = [(s, n, weighted_length(s)) for s, n in cases if weighted_length(s) != n]; print(failures); raise SystemExit(bool(failures))"
+              python -c "from canary.public_python_canary import weighted_length; cases = [('', 0), ('a', 1), ('abc', 6), ('xyz123', 21)]; failures = [(s, n, weighted_length(s)) for s, n in cases if weighted_length(s) != n]; print(failures); raise SystemExit(bool(failures))"
             }
             default { throw 'Unrecognized sensor' }
           }
