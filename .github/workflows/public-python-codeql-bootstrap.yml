@@ -1,0 +1,32 @@
+# Public synthetic-only bootstrap. No trusted/private Provider Control source.
+name: Public Windows CodeQL bootstrap canary
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  public-python-codeql:
+    if: github.repository == 'c09482959-a11y/Provider-Control-Minimum-Analysis' && github.ref == 'refs/heads/main'
+    name: Hosted Windows public Python CodeQL
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - name: Checkout only the public analysis repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Initialize exact SHA-pinned CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: python
+          queries: security-extended
+      - name: Scan public-only synthetic Python canary
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          category: /language:python-public-canary
