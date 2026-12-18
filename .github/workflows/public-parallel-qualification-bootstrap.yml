@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   sensors:
-    if: github.repository == 'c09482959-a11y/Provider-Control-Minimum-Analysis' && github.ref == 'refs/heads/main'
+    if: github.repository == 'c09482959-a11y/Provider-Control-Minimum-Analysis' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     name: Hosted Windows / ${{ matrix.sensor }}
     runs-on: windows-2025
     timeout-minutes: 15
@@ -86,7 +86,7 @@ jobs:
           }
           exit $LASTEXITCODE
   codeql:
-    if: github.repository == 'c09482959-a11y/Provider-Control-Minimum-Analysis' && github.ref == 'refs/heads/main'
+    if: github.repository == 'c09482959-a11y/Provider-Control-Minimum-Analysis' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     name: Hosted Windows / CodeQL
     runs-on: windows-2025
     timeout-minutes: 20
