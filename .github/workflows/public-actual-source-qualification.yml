@@ -28,10 +28,17 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha256 }}
+          OWNER_APPROVED_MANIFEST_SHA: ${{ vars.PROVIDER_CONTROL_PUBLIC_APPROVED_MANIFEST_SHA256 }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected commit identity' }
           if ($env:EXPECTED_MANIFEST_SHA -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid manifest pin' }
+          if ($env:OWNER_APPROVED_MANIFEST_SHA -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Independent owner approval variable missing or invalid'
+          }
+          if ($env:OWNER_APPROVED_MANIFEST_SHA -cne $env:EXPECTED_MANIFEST_SHA) {
+            throw 'Manifest not separately approved by repository owner'
+          }
           $manifestPath = '.github/actual-public-source-manifest.json'
           if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
             throw 'No independently approved public source population committed'
@@ -54,6 +61,13 @@ jobs:
           $tracked = @(git ls-files -- Source Tests pyrightconfig.json)
           if ($LASTEXITCODE -ne 0) { throw 'Git membership readback failed' }
           if ($tracked.Count -ne $members.Count) { throw 'Incomplete source membership' }
+          $trackedPython = @(git ls-files -- '*.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Complete Python membership unavailable' }
+          foreach ($sourcePython in $trackedPython) {
+            if (-not $members.ContainsKey($sourcePython)) {
+              throw 'Unapproved executable Python outside declared member population'
+            }
+          }
           foreach ($member in $tracked) {
             if ($member -match '(^|/)\.\.(/|$)' -or $member -match '(^|/)\.(env|git)(/|$)') {
               throw 'Unsafe public path'
